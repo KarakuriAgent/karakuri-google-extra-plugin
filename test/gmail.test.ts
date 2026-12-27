@@ -73,7 +73,9 @@ describe("ログイン", () => {
     expect(q.get("access_type")).toBe("offline");
     expect(await done()).toEqual({ providerId: "g" });
     expect(await t.google.login.status(t.p)).toEqual({ state: "ok" });
-    expect((await t.driver.discover(t.p, new AbortController().signal)).map((x) => x.name)).toEqual(["save_attachments"]);
+    const tools = await t.driver.discover(t.p, new AbortController().signal);
+    expect(tools.map((x) => x.name)).toEqual(["save_attachments"]);
+    expect(tools[0]!.description).toContain("me@example.com"); // Bot がアカウントを見分けられる
     expect(await done()).toBeUndefined(); // state は 1 回だけ
   });
 

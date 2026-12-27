@@ -7,7 +7,7 @@ const SAVE: ToolDefinition = {
   name: "save_attachments",
   label: "添付を保存",
   description:
-    `受信メールの添付ファイルを、自分の作業フォルダの ${FOLDER} に保存してパスを返す。message_id は、同じアカウントの Gmail の道具（search_threads・get_message など）で得たメールの id（スレッドの id ではない）。一部だけでよいときは part_ids に、get_message の attachments にある partId を渡す。`,
+    `受信メールの添付ファイルを、自分の作業フォルダの ${FOLDER} に保存してパスを返す。message_id は、同じメールアドレスの Gmail の道具（search_threads・get_message など。道具の名前の前半は違っていてよい）で得たメールの id（スレッドの id ではない）。一部だけでよいときは part_ids に、get_message の attachments にある partId を渡す。`,
   defaultAction: "allow",
   inputSchema: {
     type: "object",
@@ -46,7 +46,8 @@ export function createToolDriver(d: Deps): ToolDriver {
 
     async discover(p, signal) {
       await d.google.get(p, "/profile", signal);
-      return [SAVE];
+      // 提供元の名前は Bot に見えない。どのアカウント用かが分からないと、別の道具の名前から推測して間違える
+      return [{ ...SAVE, description: `${emailOf(p)} に届いたメール用。${SAVE.description}` }];
     },
 
     async execute(p, tool, raw, ctx): Promise<ToolResult> {
