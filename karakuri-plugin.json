@@ -1,9 +1,9 @@
 {
   "id": "google-extra",
   "name": "Google の補助",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": 1,
-  "description": "Google 公式の MCP にない機能を足します。Gmail の添付ファイルを、決めたフォルダに保存できます",
+  "description": "Google 公式の MCP にない機能を足します。Gmail の添付ファイルを、使った Bot の作業フォルダに保存できます",
   "entry": "./src/index.ts",
   "capabilities": ["tools"]
 }

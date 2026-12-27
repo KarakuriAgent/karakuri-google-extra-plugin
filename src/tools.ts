@@ -1,13 +1,13 @@
 // Bot が使う道具
 import type { ToolDefinition, ToolDriver, ToolResult } from "@karakuri/plugin-sdk";
-import { attachmentsIn, type MessagePart, safeName, saveFile } from "./attachments.js";
+import { attachmentDir, attachmentsIn, defaultWorkDir, FOLDER, type MessagePart, safeName, saveFile } from "./attachments.js";
 import { emailOf, type GoogleLogin, TOKEN_SECRET } from "./google.js";
 
 const SAVE: ToolDefinition = {
   name: "save_attachments",
   label: "添付を保存",
   description:
-    "受信メールの添付ファイルを、決められたフォルダに保存してパスを返す。message_id は、同じアカウントの Gmail の道具（search_threads・get_message など）で得たメールの id（スレッドの id ではない）。一部だけでよいときは part_ids に、get_message の attachments にある partId を渡す。",
+    `受信メールの添付ファイルを、自分の作業フォルダの ${FOLDER} に保存してパスを返す。message_id は、同じアカウントの Gmail の道具（search_threads・get_message など）で得たメールの id（スレッドの id ではない）。一部だけでよいときは part_ids に、get_message の attachments にある partId を渡す。`,
   defaultAction: "allow",
   inputSchema: {
     type: "object",
@@ -21,7 +21,8 @@ const SAVE: ToolDefinition = {
 
 export interface Deps {
   google: GoogleLogin;
-  saveDir(): Promise<string | undefined>;
+  /** 作業フォルダのない Bot の保存先 */
+  fallbackDir?(agentId: string): string;
   invalid(message: string): Error;
   externalText(body: string): string;
 }
@@ -40,6 +41,7 @@ export function createToolDriver(d: Deps): ToolDriver {
     },
     internalSecrets: [TOKEN_SECRET],
     login: d.google.login,
+    needsAgent: true,
     timeoutMs: 180_000,
 
     async discover(p, signal) {
@@ -53,15 +55,13 @@ export function createToolDriver(d: Deps): ToolDriver {
       if (typeof a.message_id !== "string" || !/^[\w-]+$/.test(a.message_id)) throw d.invalid("message_id にメールの id を入れてください");
       const want = a.part_ids;
       if (want !== undefined && !(Array.isArray(want) && want.every((x) => typeof x === "string"))) throw d.invalid("part_ids は partId の配列にしてください");
-      const dir = await d.saveDir();
-      if (!dir) throw d.invalid("プラグインの設定に、添付の保存先フォルダが入っていません");
-
       const m = await d.google.get<{ internalDate?: string; payload?: MessagePart }>(p, `/messages/${a.message_id}?format=full`, ctx.signal);
       const all = attachmentsIn(m.payload);
       const parts = want?.length ? all.filter((x) => want.includes(x.partId ?? "")) : all;
       const missing = (want ?? []).filter((id) => !all.some((x) => x.partId === id));
       const date = new Date(Number(m.internalDate ?? 0) + 9 * 3_600_000).toISOString().slice(0, 10); // 日本時間
 
+      const dir = parts.length ? await attachmentDir(ctx.workDir ?? (d.fallbackDir ?? defaultWorkDir)(ctx.agentId)) : "";
       const files: Record<string, unknown>[] = [];
       for (const part of parts) {
         const info = { partId: part.partId, filename: part.filename, mimeType: part.mimeType };

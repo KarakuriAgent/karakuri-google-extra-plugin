@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolProviderRuntime } from "@karakuri/plugin-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { safeName, saveFile } from "../src/attachments.js";
+import { defaultWorkDir, safeName, saveFile } from "../src/attachments.js";
 import { type Fetch, GoogleLogin } from "../src/google.js";
 import { parseSettings } from "../src/settings.js";
 import { createToolDriver } from "../src/tools.js";
@@ -11,7 +11,7 @@ import { createToolDriver } from "../src/tools.js";
 const invalid = (m: string, details?: unknown) => Object.assign(new Error(m), { details });
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 let dir: string;
-beforeEach(async () => void (dir = await mkdtemp(join(tmpdir(), "google-extra-"))));
+beforeEach(async () => void (dir = await realpath(await mkdtemp(join(tmpdir(), "google-extra-")))));
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 const MESSAGE = {
@@ -53,13 +53,13 @@ function setup(o: { account?: string; refreshError?: string } = {}) {
     setInternalSecret: async (_n, v) => ((secret = v), true),
   };
   const google = new GoogleLogin({ client: async () => ({ id: "cid", secret: "cs" }), invalid, fetch, now: () => now });
-  const driver = createToolDriver({ google, saveDir: async () => dir, invalid, externalText: (s) => s });
+  const driver = createToolDriver({ google, fallbackDir: (id) => join(dir, "fallback", id), invalid, externalText: (s) => s });
   const login = async () => {
     const { url } = await google.login.start(p, { redirectUrl: "https://k.example/oauth/callback", userId: "u" });
     const q = new URL(url).searchParams;
     return { q, done: () => google.login.finish(new URLSearchParams({ state: q.get("state")!, code: "c" }), "u", async () => p) };
   };
-  const run = (args: unknown) => driver.execute(p, "save_attachments", args, {} as never);
+  const run = (args: unknown, workDir: string | undefined = join(dir, "work")) => driver.execute(p, "save_attachments", args, { agentId: "bot", ...(workDir ? { workDir } : {}) } as never);
   return { p, google, driver, login, run, calls, advance: (ms: number) => void (now += ms) };
 }
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content[0]!.text!;
@@ -105,8 +105,8 @@ describe("save_attachments", () => {
     const r = await t.run({ message_id: "m1" });
     expect(r.isError).toBeUndefined();
     await t.run({ message_id: "m1" });
-    expect((await readdir(dir)).sort()).toEqual(["2026-12-21_m1__請求書.pdf", "2026-12-21_m1_a.csv"]);
-    expect(await readFile(join(dir, "2026-12-21_m1__請求書.pdf"), "utf8")).toBe("PDF");
+    expect((await readdir(join(dir, "work/mail-attachments"))).sort()).toEqual(["2026-12-21_m1__請求書.pdf", "2026-12-21_m1_a.csv"]);
+    expect(await readFile(join(dir, "work/mail-attachments", "2026-12-21_m1__請求書.pdf"), "utf8")).toBe("PDF");
   });
 
   it("選んだ添付だけを保存し、ない partId は知らせる", async () => {
@@ -115,7 +115,26 @@ describe("save_attachments", () => {
     const r = await t.run({ message_id: "m1", part_ids: ["2", "9"] });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain('"missingPartIds"');
-    expect(await readdir(dir)).toEqual(["2026-12-21_m1_a.csv"]);
+    expect(await readdir(join(dir, "work/mail-attachments"))).toEqual(["2026-12-21_m1_a.csv"]);
+  });
+
+  it("作業フォルダのない Bot は既定の場所に保存する", async () => {
+    const t = setup();
+    await (await t.login()).done();
+    await t.run({ message_id: "m1", part_ids: ["2"] }, "");
+    expect(await readdir(join(dir, "fallback/bot/mail-attachments"))).toEqual(["2026-12-21_m1_a.csv"]);
+    expect(defaultWorkDir("mail-man", "/h")).toBe("/h/karakuri-work/mail-man");
+    expect(defaultWorkDir("a/b", "/h")).toMatch(/^\/h\/karakuri-work\/a_b_[0-9a-f]{8}$/);
+  });
+
+  it("保存先がリンクなら、外に書かない", async () => {
+    const t = setup();
+    await (await t.login()).done();
+    await mkdir(join(dir, "work"));
+    await mkdir(join(dir, "outside"));
+    await symlink(join(dir, "outside"), join(dir, "work/mail-attachments"));
+    await expect(t.run({ message_id: "m1" })).rejects.toThrow("リンク");
+    expect(await readdir(join(dir, "outside"))).toEqual([]);
   });
 
   it("おかしな id と、見つからないメールを断る", async () => {
@@ -136,7 +155,7 @@ it("ファイル名を安全にし、中身が違えば上書きしない", asyn
   expect([a, b]).toEqual([join(dir, "a.pdf"), join(dir, "a (2).pdf")]);
 });
 
-it("保存先は絶対パスだけ", () => {
-  expect(() => parseSettings({ save_dir: "x" }, invalid)).toThrow();
-  expect(parseSettings({ client_id: " a ", save_dir: "/tmp/x" }, invalid)).toEqual({ client_id: "a", save_dir: "/tmp/x" });
+it("設定の前後の空白を除く", () => {
+  expect(parseSettings({ client_id: " a " })).toEqual({ client_id: "a" });
+  expect(parseSettings({})).toEqual({});
 });

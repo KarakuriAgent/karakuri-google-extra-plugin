@@ -1,6 +1,10 @@
 // メールの部品から添付を選び、フォルダに保存する
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { extname, join } from "node:path";
+
+export const FOLDER = "mail-attachments";
 
 export interface MessagePart {
   partId?: string;
@@ -31,9 +35,23 @@ export function safeName(name: string): string {
   return stem + ext;
 }
 
+/** 作業フォルダのない Bot 用。karakuri が後から自動で作るものと同じ場所にする（tools-command の workDirName と同じ決まり） */
+export function defaultWorkDir(agentId: string, home = homedir()): string {
+  const safe = agentId.replace(/[^A-Za-z0-9_-]/g, "_");
+  return join(home, "karakuri-work", safe === agentId ? safe : `${safe}_${createHash("sha256").update(agentId).digest("hex").slice(0, 8)}`);
+}
+
+/** Bot は作業フォルダにリンクを作れる。ここは囲いの外で動くので、リンクをたどって外に書かないようにする */
+export async function attachmentDir(workDir: string): Promise<string> {
+  await mkdir(workDir, { recursive: true, mode: 0o700 });
+  const dir = join(await realpath(workDir), FOLDER);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if ((await realpath(dir)) !== dir) throw new Error(`${FOLDER} がリンクになっているため、保存できません`);
+  return dir;
+}
+
 /** 上書きしない。同じ中身がすでにあれば、それを使う */
 export async function saveFile(dir: string, name: string, data: Uint8Array): Promise<string> {
-  await mkdir(dir, { recursive: true });
   const ext = extname(name);
   const stem = ext ? name.slice(0, -ext.length) : name;
   for (let i = 1; i <= 100; i++) {
